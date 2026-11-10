@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use petal::DispatchResponse;
 use petal::signing::{
-    Attempt, AttemptState, CtxHost, PreparedAction, eip712_action, erc20_spend, sign_or_resume,
+    Attempt, AttemptState, CtxHost, PrepareMode, PreparedAction, eip712_action, erc20_spend,
 };
 #[cfg(test)]
 use petal::signing::{SigningOutcome, Spend};
@@ -888,16 +888,15 @@ fn gasless_transaction_with_host<H: Host>(
         Ok(action) => action,
         Err(error) => return error,
     };
-    let attempt = match Attempt::open(
-        host,
-        &format!("state/relay-transactions/{wallet}/{id}.attempt"),
-        || Ok((action, ())),
+    let signature = match petal::prepared_sign!(
+        host: host,
+        wallet: &wallet,
+        scope: &format!("state/relay-transactions/{wallet}/{id}.attempt"),
+        mode: PrepareMode::Resume,
+        build: || Ok((action.clone(), ())),
+        validate: |attempt| attempt.check_action(&action),
     ) {
-        Ok(attempt) => attempt,
-        Err(error) => return backend(error.to_string()),
-    };
-    let signature = match sign_or_resume(host, &wallet, &attempt) {
-        Ok(bytes) => match verified_signature(&state, bytes) {
+        Ok((_, bytes)) => match verified_signature(&state, bytes) {
             Ok(signature) => signature,
             Err(error) => return error,
         },
@@ -1315,6 +1314,37 @@ mod tests {
             },
             value,
         )
+    }
+
+    #[test]
+    fn frozen_permit_mismatch_refuses_signing_and_submission() {
+        let mut host = MockHost {
+            now_ms: 1_000_000,
+            ..MockHost::default()
+        };
+        let mut state = prepare(response()).unwrap();
+        state.id = "mismatch".into();
+        let mut action = prepared_action(&state).unwrap();
+        action.operation_class = "different-permit".into();
+        Attempt::open(
+            &mut host,
+            "state/relay-transactions/minnow-passkey/mismatch.attempt",
+            || Ok((action, ())),
+        )
+        .unwrap();
+        save(&mut host, &state).unwrap();
+        let result = gasless_transaction_with_host(
+            &mut host,
+            "minnow-passkey".into(),
+            WALLET.into(),
+            "mismatch".into(),
+            request(),
+        );
+        assert!(
+            matches!(result, DispatchResponse::Error { code: -4, message } if message.contains("signing inputs changed"))
+        );
+        assert!(host.sign_requests.is_empty());
+        assert!(host.requests.is_empty());
     }
 
     #[test]
