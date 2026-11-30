@@ -533,8 +533,8 @@ dependencies = [
 
 [[package]]
 name = "bloom-petal-contract"
-version = "0.1.0"
-source = "git+https://github.com/bloom-directory/petal?rev=66ac2b675aac7ea4f67ccf3b45c1d346b1f0ef37#66ac2b675aac7ea4f67ccf3b45c1d346b1f0ef37"
+version = "0.2.0"
+source = "git+https://github.com/bloom-directory/petal?rev=b3c4129c1d3421bb977c77854d0398b09eeda8fc#b3c4129c1d3421bb977c77854d0398b09eeda8fc"
 dependencies = [
  "hex",
  "serde",
@@ -545,8 +545,8 @@ dependencies = [
 
 [[package]]
 name = "bloom-petal-sdk"
-version = "0.1.0"
-source = "git+https://github.com/bloom-directory/petal?rev=66ac2b675aac7ea4f67ccf3b45c1d346b1f0ef37#66ac2b675aac7ea4f67ccf3b45c1d346b1f0ef37"
+version = "0.2.0"
+source = "git+https://github.com/bloom-directory/petal?rev=b3c4129c1d3421bb977c77854d0398b09eeda8fc#b3c4129c1d3421bb977c77854d0398b09eeda8fc"
 dependencies = [
  "alloy-dyn-abi",
  "alloy-primitives",

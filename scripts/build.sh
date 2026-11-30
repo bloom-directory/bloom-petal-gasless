@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PETAL_REV="66ac2b675aac7ea4f67ccf3b45c1d346b1f0ef37"
+PETAL_REV="b3c4129c1d3421bb977c77854d0398b09eeda8fc"
 
 if [[ -n "${PETAL_BIN:-}" ]]; then
   "$PETAL_BIN" build --root "$ROOT"
