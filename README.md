@@ -236,12 +236,15 @@ Live validation must stop after requesting Relay quotes. Do not complete an
 approval ceremony or submit a permit unless moving funds is separately and
 explicitly authorized.
 
+`scripts/petal.sh` runs the petal CLI of the SDK release `route/Cargo.toml`
+pins, and installs it on first use.
+
 ```sh
 cargo fmt --manifest-path route/Cargo.toml --check
 cargo test --manifest-path route/Cargo.toml --locked
 cargo clippy --manifest-path route/Cargo.toml --locked --all-targets -- -D warnings
 bash scripts/check-route-architecture.sh
-petal build --root .
-petal check --root .
+scripts/build.sh
+scripts/petal.sh check
 bloom petals build .
 ```

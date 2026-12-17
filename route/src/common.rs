@@ -246,10 +246,9 @@ pub(crate) fn signing_payload(sign: &Value) -> Result<SigningPayload, DispatchRe
             .as_slice(),
     );
     let hash = B256::from_slice(&Keccak256::digest(&preimage));
-    let review = serde_json::to_vec(&json!({
-        "schema":"bloom.message.review.v1", "kind":"eip712", "typed_data":typed_data
-    }))
-    .map_err(|error| backend(format!("cannot encode signing review: {error}")))?;
+    let review = petal::MessageReview::eip712(typed_data)
+        .map_err(|error| backend(format!("cannot encode signing review: {error}")))?
+        .into_bytes();
     Ok(SigningPayload {
         preimage,
         hash,

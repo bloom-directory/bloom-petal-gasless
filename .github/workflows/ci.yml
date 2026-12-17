@@ -29,9 +29,16 @@ jobs:
           cargo clippy --manifest-path route/Cargo.toml --all-targets --locked -- -D warnings
       - name: Route architecture
         run: bash scripts/check-route-architecture.sh
+      # scripts/petal.sh installs the petal CLI of the SDK commit that
+      # route/Cargo.lock pins, and the wasm-tools release it builds with, so
+      # this cache follows the lockfile.
+      - name: Cache Petal tools
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/bloom-petal
+          key: petal-tools-${{ runner.os }}-${{ hashFiles('route/Cargo.lock') }}
       - name: Build and validate every route component and package
         run: |
-          cargo install wasm-tools --version 1.255.0 --locked
-          bash scripts/build.sh
-          target/petal-tool/bin/petal check --root .
-          target/petal-tool/bin/petal package --root . --out "$RUNNER_TEMP/gasless.petal.tar.gz"
+          scripts/build.sh
+          scripts/petal.sh check
+          scripts/petal.sh package --out "$RUNNER_TEMP/gasless.petal.tar.gz"
