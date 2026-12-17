@@ -33,7 +33,7 @@ jobs:
       # route/Cargo.lock pins, and the wasm-tools release it builds with, so
       # this cache follows the lockfile.
       - name: Cache Petal tools
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/bloom-petal
           key: petal-tools-${{ runner.os }}-${{ hashFiles('route/Cargo.lock') }}
