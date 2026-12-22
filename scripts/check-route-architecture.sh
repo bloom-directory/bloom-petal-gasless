@@ -10,27 +10,18 @@ cd "$ROOT"
 
 failed=0
 
-if command -v rg >/dev/null 2>&1; then
-  search_lines() { rg -n -- "$@"; }
-  search_quiet() { rg -q -- "$@"; }
-  search_files() { rg -l -- "$@"; }
-else
-  search_lines() {
-    local pattern="$1"
-    shift
-    grep -R -n -E -- "$pattern" "$@"
-  }
-  search_quiet() {
-    local pattern="$1"
-    shift
-    grep -R -q -E -- "$pattern" "$@"
-  }
-  search_files() {
-    local pattern="$1"
-    shift
-    grep -R -l -E -- "$pattern" "$@"
-  }
-fi
+# Search every file `petal build` would read under the given paths: hidden,
+# ignored and symlinked ones included. A match is any output, because find's
+# status also counts the files that did not match.
+search() {
+  local flag="$1" pattern="$2" found
+  shift 2
+  found=$(find -L "$@" -type f -exec grep "$flag" -E -- "$pattern" {} +) || true
+  [[ -n "$found" ]] && printf '%s\n' "$found"
+}
+search_lines() { search -Hn "$@"; }
+search_files() { search -l "$@"; }
+search_quiet() { search -l "$@" >/dev/null; }
 
 # Shared crate code and route files must not define catch-all dispatchers that
 # many routes would route through. Each route file owns its behavior.
@@ -56,8 +47,10 @@ if search_lines 'petal[[:space:]]*=[[:space:]]*\{[^}]*path[[:space:]]*=[[:space:
 fi
 
 # Route files must not touch the secret namespace; only shared write paths may.
-if search_files 'secret_key|load_secret_bytes|load_secret_json|"secrets"' route/files >/dev/null; then
-  echo "route architecture check: route files must not reference secret-namespace accessors" >&2
+# The `creds` key and every key under `creds/` are in the secret namespace
+# too, whichever store call reads them.
+if search_files 'store_get_secret|secret_key|load_secret_bytes|load_secret_json|"secrets"|"creds[/"]' route/files >/dev/null; then
+  echo "route architecture check: route files must not reference secret-namespace accessors or creds keys" >&2
   failed=1
 fi
 

@@ -4,6 +4,18 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[workspace]
+
+[workspace.dependencies]
+# The SDK release this Petal follows: the commit its v0.2.0 tag names, pinned
+# by commit because a tag could move. The scripts and workflows run the petal
+# CLI of the same commit. To upgrade, set the rev to the commit the new
+# release tag names, then run
+#   cargo update --manifest-path route/Cargo.toml -p bloom-petal-sdk
+# Nothing checks that the rev is a release tag commit, only that it is on the
+# SDK master or in a release, so copy it from the tag.
+petal = { package = "bloom-petal-sdk", git = "https://github.com/bloom-directory/petal", rev = "f06f82cb1bd64e9e7764b2c76dc6fb6499ca30ae" }
+
 [dependencies]
 alloy-dyn-abi = { version = "1.6", features = ["eip712"] }
 # Exact-pinned: alloy-dyn-abi's EIP-712 hashing depends on the exact
@@ -11,6 +23,9 @@ alloy-dyn-abi = { version = "1.6", features = ["eip712"] }
 # release could change the encoding and silently invalidate signing hashes.
 alloy-primitives = { version = "=1.6.1", default-features = false, features = ["std"] }
 hex = "0.4"
-petal = { package = "bloom-petal-sdk", git = "https://github.com/bloom-directory/petal", rev = "b9fc22d6d8211bc41304b38b1ef8b5269c8035bd" }
+petal = { workspace = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+serde_jcs = "0.1"
+sha2 = "0.10"
+sha3 = "0.10"
