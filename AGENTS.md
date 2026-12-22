@@ -97,8 +97,8 @@ be any Relay-supported chain/currency, including Hyperliquid (chain_id 1337).
     │          ▼
     │   ┌─────────────────┐
     │   │ approval_expired│
-    │   │ (retry write →  │
-    │   │  fresh ceremony)│
+    │   │ (new tx ID,     │
+    │   │  new ceremony)  │
     │   └─────────────────┘
     │
     ▼ (sign succeeds)
@@ -143,8 +143,8 @@ Every read returns a JSON object with:
 | `next.action` | When | What to do |
 |---|---|---|
 | `review_route_then_approve` | `approval_required` | Review origin/destination/amount/output. Read `/petal-signing-requests/<approval.action_id>.json` and open its `ceremony_url`. After approval, retry the exact `next.retry_write_body`. |
-| `retry_write` | `approval_expired` or unknown status | Retry the write with `next.retry_write_body` to get a fresh ceremony or re-attempt signing. |
-| `create_new_transaction` | `quote_expired` | This ID is dead. Create a new transaction with a new ID. |
+| `retry_write` | unknown status | Retry the write with `next.retry_write_body` to re-attempt signing. |
+| `create_new_transaction` | `quote_expired` or `approval_expired` | This ID is dead. Create a new transaction with a new ID. Bloom refuses every retry of a request whose ceremony ended without approval. |
 | `poll` | `submitting` through `delayed` | Read again later. Only Relay `success` means done. |
 | `complete` | `success` | Settlement confirmed. |
 | `inspect` | `refund` or `failure` | Check `relay.tx_hashes`. Terminal — funds were returned or lost. |
@@ -166,6 +166,14 @@ reviewing the transaction for a human should verify the same things:
 7. **minimum_output**: Relay's guaranteed floor ≥ caller's requirement
 
 ## Error Recovery
+
+Before asking the owner to approve, check that the recipient is in the
+wallet's `allowed_destinations` under Relay's canonical chain slug, spelled
+exactly as this Petal declares it: lowercase for a `0x` address, as written
+for any other. That includes the wallet's own address when it is the
+recipient. Bloom checks the policy only at signing, after the owner has
+approved, so a missing or misspelled entry wastes that approval. README.md
+explains the matching rules.
 
 | Error message | Cause | Resolution |
 |---|---|---|

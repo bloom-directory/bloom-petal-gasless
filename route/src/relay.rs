@@ -783,6 +783,16 @@ pub fn gasless_transaction(
     )
 }
 
+/// A package hash in the form Bloom passes: 64 lowercase hex digits.
+#[cfg(test)]
+const TEST_PACKAGE_HASH: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+/// The `bloom.route_id` Bloom gives `transactions/[wallet]/[index]/[id].json`:
+/// it numbers a package's routes `r000001` up in byte order of their
+/// patterns, and this is the last of the six.
+#[cfg(test)]
+const TEST_ROUTE_ID: &str = "r000006";
+
 #[cfg(test)]
 fn gasless_transaction_with_host<H: Host>(
     host: &mut H,
@@ -793,8 +803,8 @@ fn gasless_transaction_with_host<H: Host>(
 ) -> DispatchResponse {
     gasless_transaction_with_context(
         host,
-        "test-package-hash",
-        "transactions/[wallet]/[id].json",
+        TEST_PACKAGE_HASH,
+        TEST_ROUTE_ID,
         wallet,
         address,
         id,
@@ -942,20 +952,11 @@ fn gasless_transaction_with_context<H: Host>(
         "nonce": hex::encode(&nonce[..CLAIM_NONCE_BYTES]),
         "claim_assurance": {"kind": "machine_asserted"}
     });
-    let approval_hint = state.approval.as_ref().and_then(|approval| {
-        let unexpired = approval
-            .get("expires_ms")
-            .and_then(Value::as_u64)
-            .is_some_and(|expires_ms| expires_ms > host.now_ms().unwrap_or(0));
-        unexpired
-            .then(|| {
-                approval
-                    .get("action_id")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-            })
-            .flatten()
-    });
+    // No approval hint. On the exact path Bloom derives the request id from
+    // the package hash, route, wallet, class, hash and claim, finds the
+    // approval by that id, and refuses any hint that differs. A stored
+    // `action_id` can differ: after a package upgrade the package hash
+    // changes, and a pending wallet policy update has an id of its own.
     let signature = match host.sign_payload(&PayloadSignRequest {
         wallet: wallet.clone(),
         preimage: payload.preimage,
@@ -967,7 +968,7 @@ fn gasless_transaction_with_context<H: Host>(
             Err(error) => return backend(format!("cannot encode signing claim: {error}")),
         },
         claim_assurance_evidence: None,
-        approval_hint,
+        approval_hint: None,
         action: Some(payload.review),
         advisory: None,
         selector: SignSelector::Exact,
@@ -1130,10 +1131,12 @@ fn next_action(state: &RelayTransactionState, status: &str) -> Value {
             "instruction": "Review the exact origin, destination, recipient, quote, and minimum output in Bloom's owner-visible signing request; approve it, then retry the exact write body.",
             "retry_write_body": retry_write_body(state)
         }),
+        // Bloom refuses every retry of an exact request whose ceremony ended
+        // without approval and opens no second ceremony, so only a new
+        // transaction, with its own quote, can ask the owner again.
         "approval_expired" => json!({
-            "action": "retry_write",
-            "instruction": "The ceremony expired. Retry this exact write body to obtain a fresh ceremony for the same Relay request.",
-            "retry_write_body": retry_write_body(state)
+            "action": "create_new_transaction",
+            "instruction": "The approval ceremony ended without approval, and Bloom refuses every retry of this request. Use a new transaction ID to get a new quote and a new ceremony."
         }),
         "quote_expired" => json!({
             "action": "create_new_transaction",
@@ -1529,10 +1532,9 @@ mod tests {
             host.sign_requests[0].preimage,
             host.sign_requests[1].preimage
         );
-        assert_eq!(
-            host.sign_requests[1].approval_hint.as_deref(),
-            Some("approval-1")
-        );
+        // Bloom finds the approval by the request id it derives, so the
+        // retry names no hint.
+        assert_eq!(host.sign_requests[1].approval_hint, None);
         // The owner's approval page is rendered from the claim, so it must
         // declare the permit's real debit: the bound origin token and the
         // exact base units the permit carries.
@@ -1593,6 +1595,129 @@ mod tests {
         let stored = String::from_utf8_lossy(stored);
         assert!(!stored.contains(&"ab".repeat(64)));
         assert!(!stored.contains("signature="));
+    }
+
+    #[test]
+    fn a_retry_after_a_package_upgrade_names_no_approval_hint() {
+        // Bloom carries the private store across a package upgrade, so the
+        // retry finds the old package's unexpired `action_id`. Bloom derives
+        // the new request id from the new package hash and refuses any hint
+        // that differs, so sending the stored id would block every retry
+        // until it expired.
+        let old_package_hash = "ab".repeat(32);
+        let mut host = MockHost {
+            now_ms: 1_000_000,
+            ..MockHost::default()
+        };
+        host.push_json(200, response());
+        host.sign_results.push_back(Ok(approval()));
+        let first = gasless_transaction_with_context(
+            &mut host,
+            &old_package_hash,
+            TEST_ROUTE_ID,
+            "minnow-passkey".into(),
+            WALLET.into(),
+            "upgraded".into(),
+            request(),
+        );
+        assert!(matches!(first, DispatchResponse::Error { code: -2, .. }));
+        let stored: RelayTransactionState =
+            serde_json::from_slice(&host.store[&key("minnow-passkey", "upgraded")]).unwrap();
+        let approval_state = stored.approval.as_ref().unwrap();
+        assert_eq!(approval_state["action_id"], "approval-1");
+        assert!(host.now_ms < approval_state["expires_ms"].as_u64().unwrap());
+
+        // The upgraded package retries with its own package hash.
+        host.sign_results.push_back(Ok(approval()));
+        let retry = gasless_transaction_with_host(
+            &mut host,
+            "minnow-passkey".into(),
+            WALLET.into(),
+            "upgraded".into(),
+            request(),
+        );
+        assert!(matches!(retry, DispatchResponse::Error { code: -2, .. }));
+        assert_eq!(host.sign_requests.len(), 2);
+        assert!(
+            host.sign_requests
+                .iter()
+                .all(|request| request.approval_hint.is_none())
+        );
+        let claim: Value =
+            serde_json::from_slice(&host.sign_requests[1].petal_use_claim_jcs).unwrap();
+        assert_eq!(claim["package_hash"], TEST_PACKAGE_HASH);
+        assert_eq!(host.requests.len(), 1, "the retry reuses the quote");
+    }
+
+    #[test]
+    fn an_ended_ceremony_sends_the_caller_to_a_new_transaction() {
+        let mut host = MockHost {
+            now_ms: 1_000_000,
+            ..MockHost::default()
+        };
+        host.push_json(200, response());
+        host.sign_results.push_back(Ok(approval()));
+        let _ = gasless_transaction_with_host(
+            &mut host,
+            "minnow-passkey".into(),
+            WALLET.into(),
+            "ended".into(),
+            request(),
+        );
+        let state: RelayTransactionState =
+            serde_json::from_slice(&host.store[&key("minnow-passkey", "ended")]).unwrap();
+        let expires_ms = state.approval.as_ref().unwrap()["expires_ms"]
+            .as_u64()
+            .unwrap();
+        let status = effective_local_phase(&state, expires_ms);
+        assert_eq!(status, "approval_expired");
+        // Bloom refuses every retry of the request, so no retry is offered.
+        let next = next_action(&state, &status);
+        assert_eq!(next["action"], "create_new_transaction");
+        assert!(next.get("retry_write_body").is_none());
+    }
+
+    #[test]
+    fn the_emitted_claim_parses_with_the_sdk_claim_parser() {
+        let mut host = MockHost {
+            now_ms: 1_000_000,
+            ..MockHost::default()
+        };
+        let mut input = request();
+        input.destination.recipient = Some(RECIPIENT.into());
+        let mut quoted = response();
+        quoted["details"]["recipient"] = json!(RECIPIENT);
+        quoted["protocol"]["v2"]["orderData"]["output"]["payments"][0]["recipient"] =
+            json!(RECIPIENT);
+        host.push_json(200, quoted);
+        host.sign_results.push_back(Ok(approval()));
+        let _ = gasless_transaction_with_host(
+            &mut host,
+            "minnow-passkey".into(),
+            WALLET.into(),
+            "parsed".into(),
+            input,
+        );
+        let claim_jcs = &host.sign_requests[0].petal_use_claim_jcs;
+        let effects = petal::ClaimEffects::from_claim_jcs(claim_jcs).expect("SDK parses the claim");
+        assert_eq!(
+            effects.debits(),
+            [petal::ClaimDebit {
+                asset: petal::ClaimAsset::new("base", BASE_USDC),
+                amount: "100000000".into(),
+            }]
+        );
+        assert_eq!(
+            effects.destinations(),
+            [petal::ClaimDestination {
+                chain: "optimism".into(),
+                destination: RECIPIENT.into(),
+            }]
+        );
+        assert_eq!(effects.declared_fee(), &petal::ClaimFee::None);
+        let claim: Value = serde_json::from_slice(claim_jcs).unwrap();
+        assert_eq!(claim["package_hash"], TEST_PACKAGE_HASH);
+        assert_eq!(claim["route"], TEST_ROUTE_ID);
     }
 
     #[test]

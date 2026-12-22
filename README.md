@@ -21,12 +21,19 @@ and signs with its key. `<id>` is a caller-chosen idempotency key
 
 ## Upgrading from v0.1.1
 
-Before switching packages, use the installed v0.1.1 package to read every
-non-terminal transaction to a terminal Relay status. Keep its package and
+Reconcile v0.1.1's funded transactions before upgrading Bloom past v0.3.1.
+Bloom v0.3.2 and later refuse every wallet route without an account index,
+so v0.1.1's `transactions/<wallet>/<id>.json` no longer runs there. While
+Bloom still runs it, read every non-terminal transaction until it reaches a
+terminal Relay status, and note each `request_id`. Keep the package and its
 private records until reconciliation completes: the new account stores do not
 import the old package-level records, including Relay request IDs for funded
 transactions. A new transaction ID can otherwise spend again while the first
 request still settles or refunds.
+
+If Bloom is already upgraded, check each funded request at Relay's status
+endpoint instead, with the `request_id` the v0.1.1 transaction reported:
+`https://api.relay.link/intents/status/v3?requestId=<request_id>`.
 
 ## Supported Origin Tokens
 
@@ -158,7 +165,7 @@ bloom vfs cat /petals/gasless/transactions/<wallet>/<index>/<id>.json
 | `not_created` | No transaction at this ID. Response includes a write template. | Write to create. |
 | `awaiting_signature` | Quote accepted; next write will attempt signing. | Retry write to sign. |
 | `approval_required` | Bloom needs the wallet owner's approval. | Read `/petal-signing-requests/<approval.action_id>.json` for the `ceremony_url`, have the owner approve it, then retry the exact write body from `next.retry_write_body`. |
-| `approval_expired` | The approval ceremony timed out. | Retry the write to get a fresh ceremony (same Relay request). |
+| `approval_expired` | The approval ceremony ended without approval. | Use a **new** transaction ID; Bloom refuses every retry of this request. |
 | `quote_expired` | The Relay permit's `validBefore` has passed. | Use a **new** transaction ID; the petal never silently re-quotes. |
 | `submitting` | Signing succeeded; permit is being submitted to Relay. | Poll by reading again. |
 | `submission_unknown` | Permit submission hit a transport error. Outcome is ambiguous. | Poll by reading again; Relay may have accepted it. |
@@ -201,12 +208,15 @@ bloom vfs cat /petals/gasless/transactions/<wallet>/<index>/<id>.json
 - **Use Relay's canonical chain slug** in both the write body and the policy
   entry. The claim declares the slug you send, and Bloom matches it exactly,
   so an alias or a numeric chain ID in either place will not match.
-- **What the owner sees**: the approval page shows the permit's debit and its
-  destination as the Petal declares them: the exact origin amount in base
+- **What the owner sees**: the approval page shows the signed permit and the
+  debit and destination the Petal declares: the exact origin amount in base
   units, the origin token contract and chain, and the recipient with its
-  chain. Bloom labels these figures as claimed, not verified; the minimum
-  output is in the Petal's transaction file, so review it there before
-  approving.
+  chain. Bloom checks the declared debit's chain, token and amount against
+  the signed ERC-3009 authorization and refuses a mismatch. The recipient and
+  its chain are not in the permit, which pays Relay: they are the Petal's
+  claim, which Bloom checks against `allowed_destinations` but cannot verify.
+  The minimum output is not on the page at all; it is in the Petal's
+  transaction file, so review it there before approving.
 - **Permit expiry**: if the Relay permit expires before signing, the
   transaction is permanently `quote_expired`. Create a new one with a new ID.
 - **Signatures**: never stored or returned. Transport errors during permit
